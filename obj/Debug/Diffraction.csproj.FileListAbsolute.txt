@@ -1,0 +1,14 @@
+D:\TestEnergy\plate-diffraction-solver-impedance-ohm-single-plate\bin\Debug\Diffraction.exe.config
+D:\TestEnergy\plate-diffraction-solver-impedance-ohm-single-plate\bin\Debug\Diffraction.exe
+D:\TestEnergy\plate-diffraction-solver-impedance-ohm-single-plate\bin\Debug\Diffraction.pdb
+D:\TestEnergy\plate-diffraction-solver-impedance-ohm-single-plate\bin\Debug\Diffraction.Core.dll
+D:\TestEnergy\plate-diffraction-solver-impedance-ohm-single-plate\bin\Debug\Diffraction.Core.pdb
+D:\TestEnergy\plate-diffraction-solver-impedance-ohm-single-plate\obj\Debug\Diffraction.csproj.AssemblyReference.cache
+D:\TestEnergy\plate-diffraction-solver-impedance-ohm-single-plate\obj\Debug\Diffraction.MainForm.resources
+D:\TestEnergy\plate-diffraction-solver-impedance-ohm-single-plate\obj\Debug\Diffraction.Form2.resources
+D:\TestEnergy\plate-diffraction-solver-impedance-ohm-single-plate\obj\Debug\Diffraction.Properties.Resources.resources
+D:\TestEnergy\plate-diffraction-solver-impedance-ohm-single-plate\obj\Debug\Diffraction.csproj.GenerateResource.cache
+D:\TestEnergy\plate-diffraction-solver-impedance-ohm-single-plate\obj\Debug\Diffraction.csproj.CoreCompileInputs.cache
+D:\TestEnergy\plate-diffraction-solver-impedance-ohm-single-plate\obj\Debug\Diffract.DF4F57CF.Up2Date
+D:\TestEnergy\plate-diffraction-solver-impedance-ohm-single-plate\obj\Debug\Diffraction.exe
+D:\TestEnergy\plate-diffraction-solver-impedance-ohm-single-plate\obj\Debug\Diffraction.pdb

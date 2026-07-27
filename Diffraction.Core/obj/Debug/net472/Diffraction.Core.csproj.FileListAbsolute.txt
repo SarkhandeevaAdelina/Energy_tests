@@ -1,0 +1,9 @@
+D:\TestEnergy\plate-diffraction-solver-impedance-ohm-single-plate\Diffraction.Core\bin\Debug\net472\Diffraction.Core.dll
+D:\TestEnergy\plate-diffraction-solver-impedance-ohm-single-plate\Diffraction.Core\bin\Debug\net472\Diffraction.Core.pdb
+D:\TestEnergy\plate-diffraction-solver-impedance-ohm-single-plate\Diffraction.Core\obj\Debug\net472\Diffraction.Core.csproj.AssemblyReference.cache
+D:\TestEnergy\plate-diffraction-solver-impedance-ohm-single-plate\Diffraction.Core\obj\Debug\net472\Diffraction.Core.GeneratedMSBuildEditorConfig.editorconfig
+D:\TestEnergy\plate-diffraction-solver-impedance-ohm-single-plate\Diffraction.Core\obj\Debug\net472\Diffraction.Core.AssemblyInfoInputs.cache
+D:\TestEnergy\plate-diffraction-solver-impedance-ohm-single-plate\Diffraction.Core\obj\Debug\net472\Diffraction.Core.AssemblyInfo.cs
+D:\TestEnergy\plate-diffraction-solver-impedance-ohm-single-plate\Diffraction.Core\obj\Debug\net472\Diffraction.Core.csproj.CoreCompileInputs.cache
+D:\TestEnergy\plate-diffraction-solver-impedance-ohm-single-plate\Diffraction.Core\obj\Debug\net472\Diffraction.Core.dll
+D:\TestEnergy\plate-diffraction-solver-impedance-ohm-single-plate\Diffraction.Core\obj\Debug\net472\Diffraction.Core.pdb
