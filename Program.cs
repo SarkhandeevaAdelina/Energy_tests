@@ -47,10 +47,16 @@ namespace Diffraction
                     RunSkinMethodCompare(args);
                     return;
                 }
+
+                if (HasArg(args, "--skin-depth-study"))
+                {
+                    RunSkinDepthStudy();
+                    return;
+                }
             }
            // RunPlateSizeStudy();
             //RunNvsEnergyError();
-            RunSkinDepthStudy();
+           // RunSkinDepthStudy();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             Application.Run(new MainForm());
@@ -364,13 +370,11 @@ namespace Diffraction
             double skinDepth)
         {
             const double mu0 = 4 * Math.PI * 1e-7;
-            const double epsilon0 = 8.854187817e-12;
             const double speedOfLight = 299792458.0;
             double frequency = speedOfLight / lambda;
             Compl chi = new Compl(Math.PI * mu0 * frequency * skinDepth, Math.PI * mu0 * frequency * skinDepth);
             Compl boundaryChi = 2.0 * chi / (mu0 * speedOfLight);
             double plateLength = beta - alpha;
-            Compl incidentScale = 1.0 / (1.0 - ci * (2.0 * Math.PI * frequency) * epsilon0 * chi * plateLength);
             double halfL = plateLength / 2.0;
             double mid = (alpha + beta) / 2.0;
             double kWave = 2.0 * Math.PI / lambda;
@@ -408,8 +412,7 @@ namespace Diffraction
                 for (int m = 0; m < mQuad; m++)
                 {
                     Compl u0Raw = IncidentField(x[m], 0, kWave, theta);
-                    Compl du0Dz = ci * kWave * Math.Sin(theta) * u0Raw;
-                    Compl boundaryRhs = -1.0 * incidentScale * u0Raw - boundaryChi * du0Dz;
+                    Compl boundaryRhs = -1.0 * u0Raw;
                     rhsProjected += boundaryRhs * Cheb(k, tau[m]);
                 }
                 rhs[k] = rhsProjected * projectionWeight;
@@ -454,7 +457,7 @@ namespace Diffraction
             Compl value = ci / 4.0 * (sumReg + sLog);
 
             double sqrtWeight = Math.Sqrt(Math.Max(1.0 - targetTau * targetTau, 1e-10));
-            value -= boundaryChi / (2.0 * halfL) * Cheb(basisIndex, targetTau) / sqrtWeight;
+            value += boundaryChi / (2.0 * halfL) * Cheb(basisIndex, targetTau) / sqrtWeight;
             return value;
         }
 
@@ -1050,7 +1053,7 @@ namespace Diffraction
             string outputFilePath = "skin_energy_study.csv";
             using (var writer = new StreamWriter(outputFilePath))
             {
-                writer.WriteLine("skinDepth;BC_error;Helmholtz_error;CondNumber;E_inc;E_ref;E_ref_pct;E_tr;E_tr_pct;E_abs;E_abs_pct;Sum_pct;Energy_imbalance_pct;Solve_success;Time_ms");
+                writer.WriteLine("skinDepth;BC_error;Helmholtz_error;CondNumber;E_inc;E_ref;E_ref_pct;E_tr_net;E_tr_net_pct;E_tr_out;E_tr_out_pct;E_abs;E_abs_pct;E_abs_flux;E_abs_flux_pct;Surface_flux_mismatch_pct;Sum_pct;Energy_imbalance_pct;Solve_success;Time_ms");
 
                 double theta = thetaDeg * Math.PI / 180.0;
 
@@ -1059,7 +1062,7 @@ namespace Diffraction
                     var sw = Stopwatch.StartNew();
                     bool success = false;
                     double bcError = double.NaN, helmholtzError = double.NaN, condNum = double.NaN;
-                    double eInc = 0, eRef = 0, eTr = 0, eAbs = 0, eRefPct = 0, eTrPct = 0, eAbsPct = 0, sumPct = 0, imbalance = 0;
+                    double eInc = 0, eRef = 0, eTr = 0, eTrOut = 0, eAbs = 0, eAbsFlux = 0, eRefPct = 0, eTrPct = 0, eTrOutPct = 0, eAbsPct = 0, eAbsFluxPct = 0, fluxMismatchPct = 0, sumPct = 0, imbalance = 0;
                     long elapsedMs = 0;
 
                     try
@@ -1074,10 +1077,15 @@ namespace Diffraction
                             eInc = energy.Incident;
                             eRef = energy.Reflected;
                             eTr = energy.Transmitted;
+                            eTrOut = energy.TransmittedOutward;
                             eAbs = energy.Absorbed;
+                            eAbsFlux = energy.AbsorbedFromFlux;
                             eRefPct = (eInc > 0) ? 100.0 * eRef / eInc : 0;
                             eTrPct = (eInc > 0) ? 100.0 * eTr / eInc : 0;
+                            eTrOutPct = (eInc > 0) ? 100.0 * eTrOut / eInc : 0;
                             eAbsPct = (eInc > 0) ? 100.0 * eAbs / eInc : 0;
+                            eAbsFluxPct = (eInc > 0) ? 100.0 * eAbsFlux / eInc : 0;
+                            fluxMismatchPct = (eInc > 0) ? 100.0 * energy.SurfaceFluxMismatch / eInc : 0;
                             double sum = eRef + eTr + eAbs;
                             sumPct = (eInc > 0) ? 100.0 * sum / eInc : 0;
                             imbalance = (eInc > 0) ? 100.0 * Math.Abs(eInc - sum) / eInc : 0;
@@ -1097,12 +1105,13 @@ namespace Diffraction
                     elapsedMs = sw.ElapsedMilliseconds;
 
                     string line = $"{skinDepth:F8};{bcError:E6};{helmholtzError:E6};{condNum:E6};" +
-                                  $"{eInc:F8};{eRef:F8};{eRefPct:F4};{eTr:F8};{eTrPct:F4};{eAbs:F8};{eAbsPct:F4};" +
+                                  $"{eInc:F8};{eRef:F8};{eRefPct:F4};{eTr:F8};{eTrPct:F4};{eTrOut:F8};{eTrOutPct:F4};{eAbs:F8};{eAbsPct:F4};" +
+                                  $"{eAbsFlux:F8};{eAbsFluxPct:F4};{fluxMismatchPct:F4};" +
                                   $"{sumPct:F4};{imbalance:F4};{(success ? 1 : 0)};{elapsedMs}";
                     writer.WriteLine(line);
                     writer.Flush();
 
-                    Console.WriteLine($"skinDepth={skinDepth:F6}:  R={eRefPct:F2}%, T={eTrPct:F2}%, A={eAbsPct:F2}%, imbalance={imbalance:F2}%");
+                    Console.WriteLine($"skinDepth={skinDepth:F6}:  R={eRefPct:F2}%, Tnet={eTrPct:F2}%, Tout={eTrOutPct:F2}%, A={eAbsPct:F2}%, imbalance={imbalance:F2}%, surface mismatch={fluxMismatchPct:F3}%");
                 }
             }
 

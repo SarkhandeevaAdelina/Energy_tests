@@ -72,7 +72,6 @@ namespace Diffraction.Core
 
         public static readonly Compl ci = new Compl(0, 1);
         private const double Mu0 = 4 * Math.PI * 1e-7;
-        private const double Epsilon0 = 8.854187817e-12;
         private const double SpeedOfLight = 299792458.0;
         private const double VacuumImpedance = Mu0 * SpeedOfLight;
 
@@ -325,7 +324,6 @@ namespace Diffraction.Core
             public double skinDepth;
             public Compl chi;
             private Compl boundaryChi;
-            private Compl[] incidentBoundaryScaleByPlate;
             public CMatr LastMatrixA; // Сохранение матрицы для расчёта обусловленности
             public int PlateCount { get; private set; }
             public double[] alpha;
@@ -389,7 +387,6 @@ namespace Diffraction.Core
                 ResetPreparedState();
                 chi = CalculateChi();
                 boundaryChi = CalculateBoundaryCoefficient();
-                incidentBoundaryScaleByPlate = CalculateIncidentBoundaryScales();
                 LastSolvePerformance = null;
                 LastSolveCancelled = false;
             }
@@ -422,24 +419,7 @@ namespace Diffraction.Core
             {
                 if (plateIndex < 0 || plateIndex >= PlateCount)
                     throw new ArgumentOutOfRangeException(nameof(plateIndex));
-                Compl scale = incidentBoundaryScaleByPlate[plateIndex];
-                return new Compl(scale.Re, scale.Im);
-            }
-
-            private Compl[] CalculateIncidentBoundaryScales()
-            {
-                Compl[] scales = new Compl[PlateCount];
-                for (int p = 0; p < PlateCount; p++)
-                    scales[p] = CalculateIncidentBoundaryScale(p);
-                return scales;
-            }
-
-            private Compl CalculateIncidentBoundaryScale(int plateIndex)
-            {
-                if (skinDepth <= 0) return new Compl(1, 0);
-                double omega = 2.0 * Math.PI * SpeedOfLight / lambda;
-                double plateLength = beta[plateIndex] - alpha[plateIndex];
-                return 1.0 / (1.0 - ci * omega * Epsilon0 * chi * plateLength);
+                return new Compl(1, 0);
             }
 
             public double ChebAB(int n, double x)
@@ -489,7 +469,7 @@ namespace Diffraction.Core
 
             private Compl BoundaryIncident(int plateIndex, double x, double z)
             {
-                return incidentBoundaryScaleByPlate[plateIndex] * u0(x, z);
+                return u0(x, z);
             }
 
             private Compl BoundaryIncident(double x, double z)
@@ -743,7 +723,7 @@ namespace Diffraction.Core
                                     {
                                         double Tj_k = Cheb(j, tau_c[targetPlate][ik]);
                                         double sqrt_w = Math.Sqrt(1.0 - tau_c[targetPlate][ik] * tau_c[targetPlate][ik]);
-                                        A_mat[row][col] = A_mat[row][col] - boundaryChi / (2.0 * targetHalfL) * Tj_k / sqrt_w;
+                                        A_mat[row][col] = A_mat[row][col] + boundaryChi / (2.0 * targetHalfL) * Tj_k / sqrt_w;
                                     }
                                 }
                                 else
@@ -764,8 +744,7 @@ namespace Diffraction.Core
                         if (skinDepth > 0)
                         {
                             Compl u0Boundary = BoundaryIncident(targetPlate, xk, 0);
-                            Compl du0_dz = ci * k_wave * Math.Sin(teta) * u0(xk, 0);
-                            B_vec[row] = -1.0 * u0Boundary - boundaryChi * du0_dz;
+                            B_vec[row] = -1.0 * u0Boundary;
                         }
                         else { B_vec[row] = -1.0 * u0(xk, 0); }
                     });
@@ -846,28 +825,33 @@ namespace Diffraction.Core
 
             public double CalculateIncidentEnergy()
             {
-                return CalculateControlContourFlux().Incident;
+                return CalculatePlateSurfaceFlux().Incident;
             }
 
             public double CalculateReflectedEnergy()
             {
-                return CalculateControlContourFlux().Reflected;
+                return CalculatePlateSurfaceFlux().Reflected;
             }
            
             public class EnergyComponents
             {
                 public double Incident, Reflected, Transmitted, Absorbed;
+                public double TransmittedOutward;
+                public double AbsorbedFromFlux, SurfaceFluxMismatch;
                 public bool WasRenormalized;
             }
 
             public EnergyComponents CalculateEnergyComponents()
             {
-                ControlContourFlux flux = CalculateControlContourFlux();
+                PlateSurfaceFlux flux = CalculatePlateSurfaceFlux();
                 EnergyComponents energy = new EnergyComponents();
                 energy.Incident = flux.Incident;
                 energy.Reflected = flux.Reflected;
                 energy.Transmitted = flux.Transmitted;
-                energy.Absorbed = CalculateAbsorbedEnergy();
+                energy.TransmittedOutward = flux.TransmittedOutward;
+                energy.Absorbed = flux.Absorbed;
+                energy.AbsorbedFromFlux = flux.AbsorbedFromFlux;
+                energy.SurfaceFluxMismatch = Math.Abs(flux.Absorbed - flux.AbsorbedFromFlux);
                 energy.WasRenormalized = false;
 
                 return energy;
@@ -875,104 +859,72 @@ namespace Diffraction.Core
 
             public double CalculateTransmittedEnergyIndependent()
             {
-                return CalculateControlContourFlux().Transmitted;
+                return CalculatePlateSurfaceFlux().Transmitted;
             }
 
-            private class ControlContourFlux
+            private class PlateSurfaceFlux
             {
                 public double Incident;
                 public double Reflected;
                 public double Transmitted;
+                public double TransmittedOutward;
+                public double Absorbed;
+                public double AbsorbedFromFlux;
+            }
+
+            private PlateSurfaceFlux CalculatePlateSurfaceFlux()
+            {
+                double k = 2.0 * Math.PI / lambda;
+                double normalWaveNumber = k * Math.Sin(teta);
+                bool incidentFromAbove = normalWaveNumber >= 0.0;
+                int pointsPerPlate = Math.Max(10 * N, 400);
+                PlateSurfaceFlux flux = new PlateSurfaceFlux();
+
+                for (int plateIndex = 0; plateIndex < PlateCount; plateIndex++)
+                {
+                    double dx = (beta[plateIndex] - alpha[plateIndex]) / pointsPerPlate;
+                    for (int point = 0; point < pointsPerPlate; point++)
+                    {
+                        double x = alpha[plateIndex] + (point + 0.5) * dx;
+                        Compl incident = u0(x, 0.0);
+                        Compl total = u_on_strip(x);
+                        Compl current = CurrentDensity(x);
+                        Compl incidentDerivative = ci * normalWaveNumber * incident;
+                        Compl topDerivative = incidentDerivative + current / 2.0;
+                        Compl bottomDerivative = incidentDerivative - current / 2.0;
+                        double incidentFlux = EnergyFlux(incident, incidentDerivative);
+                        double topFlux = EnergyFlux(total, topDerivative);
+                        double bottomFlux = EnergyFlux(total, bottomDerivative);
+
+                        flux.Incident += Math.Abs(incidentFlux) * dx;
+                        if (incidentFromAbove)
+                        {
+                            flux.Reflected += (topFlux - incidentFlux) * dx;
+                            flux.Transmitted += -bottomFlux * dx;
+                            flux.TransmittedOutward += Math.Max(-bottomFlux, 0.0) * dx;
+                        }
+                        else
+                        {
+                            flux.Reflected += (incidentFlux - bottomFlux) * dx;
+                            flux.Transmitted += topFlux * dx;
+                            flux.TransmittedOutward += Math.Max(topFlux, 0.0) * dx;
+                        }
+
+                        flux.AbsorbedFromFlux += (bottomFlux - topFlux) * dx;
+                        if (skinDepth > 0.0)
+                        {
+                            double currentAbs2 = current.Re * current.Re + current.Im * current.Im;
+                            flux.Absorbed += 0.25 * boundaryChi.Re * currentAbs2 * dx;
+                        }
+                    }
+                }
+
+                return flux;
             }
 
             private double EnergyFlux(Compl value, Compl normalDerivative)
             {
                 return -0.5 * (value.Re * normalDerivative.Im - value.Im * normalDerivative.Re);
-            }
-
-            private double CalculateReferenceIncidentEnergy()
-            {
-                double k = 2 * Math.PI / lambda;
-                double span = Math.Max(b - a, lambda);
-                double margin = 3.0 * span;
-                double width = (b - a) + 2.0 * margin;
-                double height = 2.0 * margin;
-                return 0.5 * k * (Math.Abs(Math.Cos(teta)) * height + Math.Abs(Math.Sin(teta)) * width);
-            }
-
-            private ControlContourFlux CalculateControlContourFlux()
-            {
-                double k = 2 * Math.PI / lambda;
-                double span = Math.Max(b - a, lambda);
-                double margin = Math.Max(lambda, 0.25 * span);
-                double xMin = a - margin;
-                double xMax = b + margin;
-                double zMin = -margin;
-                double zMax = margin;
-                double h = lambda / 200.0;
-                const int pointsPerSide = 60;
-                const double sideEps = 1e-9;
-
-                ControlContourFlux flux = new ControlContourFlux();
-                AccumulateHorizontalFlux(flux, xMin, xMax, zMax, 1.0, pointsPerSide, h, k, sideEps);
-                AccumulateHorizontalFlux(flux, xMin, xMax, zMin, -1.0, pointsPerSide, h, k, sideEps);
-                AccumulateVerticalFlux(flux, xMin, zMin, zMax, -1.0, pointsPerSide, h, k, sideEps);
-                AccumulateVerticalFlux(flux, xMax, zMin, zMax, 1.0, pointsPerSide, h, k, sideEps);
-                return flux;
-            }
-
-            private void AccumulateHorizontalFlux(ControlContourFlux flux, double xMin, double xMax, double z, double normalZ, int points, double h, double k, double sideEps)
-            {
-                double dx = (xMax - xMin) / points;
-                for (int i = 0; i < points; i++)
-                {
-                    double x = xMin + (i + 0.5) * dx;
-                    Compl uTotal = u(x, z);
-                    Compl uIncident = u0(x, z);
-                    Compl duTotalDn = normalZ * (u(x, z + h) - u(x, z - h)) / (2.0 * h);
-                    Compl duIncidentDn = normalZ * ci * k * Math.Sin(teta) * uIncident;
-                    AccumulateFluxSample(flux, uTotal, uIncident, duTotalDn, duIncidentDn, dx, sideEps);
-                }
-            }
-
-            private void AccumulateVerticalFlux(ControlContourFlux flux, double x, double zMin, double zMax, double normalX, int points, double h, double k, double sideEps)
-            {
-                double dz = (zMax - zMin) / points;
-                for (int i = 0; i < points; i++)
-                {
-                    double z = zMin + (i + 0.5) * dz;
-                    Compl uTotal = u(x, z);
-                    Compl uIncident = u0(x, z);
-                    Compl duTotalDn = normalX * (u(x + h, z) - u(x - h, z)) / (2.0 * h);
-                    Compl duIncidentDn = normalX * ci * k * Math.Cos(teta) * uIncident;
-                    AccumulateFluxSample(flux, uTotal, uIncident, duTotalDn, duIncidentDn, dz, sideEps);
-                }
-            }
-
-            private void AccumulateFluxSample(ControlContourFlux flux, Compl uTotal, Compl uIncident, Compl duTotalDn, Compl duIncidentDn, double ds, double sideEps)
-            {
-                double incidentFlux = EnergyFlux(uIncident, duIncidentDn);
-                double totalFlux = EnergyFlux(uTotal, duTotalDn);
-                Compl uScattered = uTotal - uIncident;
-                Compl duScatteredDn = duTotalDn - duIncidentDn;
-                double scatteredFlux = EnergyFlux(uScattered, duScatteredDn);
-
-                if (incidentFlux < -sideEps)
-                {
-                    flux.Incident += -incidentFlux * ds;
-                    if (scatteredFlux > sideEps)
-                        flux.Reflected += scatteredFlux * ds;
-                }
-                else if (incidentFlux > sideEps)
-                {
-                    if (totalFlux > sideEps)
-                        flux.Transmitted += totalFlux * ds;
-                }
-                else
-                {
-                    if (totalFlux > sideEps)
-                        flux.Transmitted += totalFlux * ds;
-                }
             }
 
             public Compl CurrentDensity(double x)
@@ -993,22 +945,7 @@ namespace Diffraction.Core
 
             public double CalculateTransmittedThroughStrip()
             {
-                double k = 2 * Math.PI / lambda;
-                const int M = 200;
-                double sum = 0;
-                for (int plateIndex = 0; plateIndex < PlateCount; plateIndex++)
-                {
-                    double dx = (beta[plateIndex] - alpha[plateIndex]) / M;
-                    for (int m = 1; m < M; m++)
-                    {
-                        double x = alpha[plateIndex] + m * dx;
-                        Compl u_val = u_on_strip(x), Jx = GetJphys(x);
-                        Compl du_dz_below = ci * k * Math.Sin(teta) * u0(x, 0) + Jx / 2.0;
-                        Compl du_conj = new Compl(du_dz_below.Re, -du_dz_below.Im);
-                        sum += -0.5 * (u_val * du_conj).Re * dx;
-                    }
-                }
-                return sum * k / (2.0 * Math.PI);
+                return CalculatePlateSurfaceFlux().Transmitted;
             }
 
             public Compl GetJphys(double x)
@@ -1034,8 +971,8 @@ namespace Diffraction.Core
                     {
                         double x = alpha[plateIndex] + i * dx;
                         Compl u0Boundary = BoundaryIncident(plateIndex, x, 0);
-                        Compl u_val = u(x, 0), du0_dz = ci * k_wave * Math.Sin(teta) * u0(x, 0), J_val = CurrentDensity(x);
-                        Compl du_total = du0_dz - J_val / 2.0, bc_val = u_val + boundaryChi * du_total;
+                        Compl u_val = u(x, 0), J_val = CurrentDensity(x);
+                        Compl bc_val = u_val + boundaryChi * J_val / 2.0;
                         double scale = Compl.Abs(u0Boundary); if (scale < 0.01) scale = 0.01;
                         sumErr += Compl.Abs(bc_val) / scale; count++;
                     }
@@ -1054,21 +991,7 @@ namespace Diffraction.Core
 
             public double CalculateAbsorbedEnergy()
             {
-                if (skinDepth <= 0) return 0;
-                double k = 2 * Math.PI / lambda, sum = 0;
-                const int M = 200;
-                for (int plateIndex = 0; plateIndex < PlateCount; plateIndex++)
-                {
-                    double dx = (beta[plateIndex] - alpha[plateIndex]) / M;
-                    for (int m = 1; m < M; m++)
-                    {
-                        double x = alpha[plateIndex] + m * dx;
-                        Compl Jx = CurrentDensity(x), du_dn = ci * k * Math.Sin(teta) * u0(x, 0) - Jx / 2.0;
-                        double du_dn_abs2 = du_dn.Re * du_dn.Re + du_dn.Im * du_dn.Im;
-                        sum += 0.5 * boundaryChi.Re * du_dn_abs2 * dx;
-                    }
-                }
-                return sum * k / (2.0 * Math.PI);
+                return CalculatePlateSurfaceFlux().Absorbed;
             }
 
             public void VerifyEnergyConservation()

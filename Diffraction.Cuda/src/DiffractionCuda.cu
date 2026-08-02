@@ -17,7 +17,6 @@ namespace
     constexpr double PI = 3.1415926535897932384626433832795;
     constexpr double GAMMA_E = 0.5772156649015328606065120900824;
     constexpr double MU0 = 4.0 * PI * 1e-7;
-    constexpr double EPSILON0 = 8.854187817e-12;
     constexpr double SPEED_OF_LIGHT = 299792458.0;
     constexpr double VACUUM_IMPEDANCE = MU0 * SPEED_OF_LIGHT;
 
@@ -239,20 +238,6 @@ namespace
         return 2.0 * chi / VACUUM_IMPEDANCE;
     }
 
-    __host__ __device__ ComplexValue incident_boundary_scale(
-        const double* alpha,
-        const double* beta,
-        int plate_index,
-        double k_wave,
-        const ComplexValue& chi)
-    {
-        if (chi.re == 0.0 && chi.im == 0.0) return ComplexValue(1.0, 0.0);
-        ComplexValue ci(0.0, 1.0);
-        double omega = SPEED_OF_LIGHT * k_wave;
-        double plate_length = beta[plate_index] - alpha[plate_index];
-        return ComplexValue(1.0, 0.0) / (ComplexValue(1.0, 0.0) - ci * omega * EPSILON0 * chi * plate_length);
-    }
-
     __host__ __device__ double half_length(const double* alpha, const double* beta, int plate_index)
     {
         return (beta[plate_index] - alpha[plate_index]) / 2.0;
@@ -337,7 +322,7 @@ namespace
             {
                 double tj_k = cheb(j, tau_k);
                 double sqrt_w = sqrt(1.0 - tau_k * tau_k);
-                result = result - boundary_chi / (2.0 * target_half_length) * (tj_k / sqrt_w);
+                result = result + boundary_chi / (2.0 * target_half_length) * (tj_k / sqrt_w);
             }
         }
         else
@@ -366,9 +351,7 @@ namespace
         int n,
         int plate_count,
         double theta,
-        double k_wave,
-        ComplexValue boundary_chi,
-        ComplexValue chi)
+        double k_wave)
     {
         int total_unknowns = n * plate_count;
         int row = blockIdx.x * blockDim.x + threadIdx.x;
@@ -377,20 +360,8 @@ namespace
         int target_plate = row / n;
         int ik = row % n;
         double xk = x_c[target_plate * n + ik];
-        ComplexValue u0_raw = incident_field(xk, 0.0, k_wave, theta);
-        ComplexValue u0 = incident_boundary_scale(alpha, beta, target_plate, k_wave, chi) * u0_raw;
-        ComplexValue ci(0.0, 1.0);
-
-        if (boundary_chi.re != 0.0 || boundary_chi.im != 0.0)
-        {
-            ComplexValue du0_dz = ci * (k_wave * sin(theta)) * u0_raw;
-            ComplexValue rhs_value = -u0 - boundary_chi * du0_dz;
-            rhs[row] = make_cuDoubleComplex(rhs_value.re, rhs_value.im);
-        }
-        else
-        {
-            rhs[row] = make_cuDoubleComplex(-u0.re, -u0.im);
-        }
+        ComplexValue u0 = incident_field(xk, 0.0, k_wave, theta);
+        rhs[row] = make_cuDoubleComplex(-u0.re, -u0.im);
     }
 
     void check_cuda(cudaError_t error, const char* message)
@@ -612,9 +583,7 @@ int main(int argc, char** argv)
             params.n,
             params.plate_count,
             params.theta,
-            k_wave,
-            boundary_chi,
-            chi);
+            k_wave);
         check_cuda(cudaGetLastError(), "assemble_rhs_kernel launch");
 
         check_cuda(cudaEventRecord(assembly_stop), "cudaEventRecord(stop)");

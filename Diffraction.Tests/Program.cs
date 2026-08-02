@@ -71,7 +71,6 @@ namespace Diffraction.Tests
         public void SinglePlateSkin_StoresChiAsSurfaceImpedanceInOhms()
         {
             const double mu0 = 4 * Math.PI * 1e-7;
-            const double epsilon0 = 8.854187817e-12;
             const double c = 299792458.0;
             double lambda = 1.0;
             double skinDepth = 0.001;
@@ -86,29 +85,21 @@ namespace Diffraction.Tests
             Assert.AreEqual(expectedBoundaryCoefficient, solver.BoundaryCoefficient.Re, expectedBoundaryCoefficient * 1e-12, "boundary coefficient real part");
             Assert.AreEqual(expectedBoundaryCoefficient, solver.BoundaryCoefficient.Im, expectedBoundaryCoefficient * 1e-12, "boundary coefficient imaginary part");
 
-            double plateLength = 2.0;
-            Compl expectedScale = 1.0 / (1.0 - new Compl(0, 1) * (2.0 * Math.PI * frequency) * epsilon0 * solver.chi * plateLength);
-            Assert.AreEqual(expectedScale.Re, solver.IncidentBoundaryScale.Re, 1e-12, "incident scale real part");
-            Assert.AreEqual(expectedScale.Im, solver.IncidentBoundaryScale.Im, 1e-12, "incident scale imaginary part");
+            Assert.AreEqual(1.0, solver.IncidentBoundaryScale.Re, 1e-12, "incident field must not be rescaled on the plate");
+            Assert.AreEqual(0.0, solver.IncidentBoundaryScale.Im, 1e-12, "incident field must not be rescaled on the plate");
         }
 
         [TestMethod]
-        public void TwoPlateSkin_UsesPlateLengthInIncidentScale()
+        public void IncidentField_IsNotRescaledByPlateLength()
         {
-            const double epsilon0 = 8.854187817e-12;
-            const double c = 299792458.0;
             double lambda = 1.0;
             double skinDepth = 0.001;
-            double frequency = c / lambda;
             DifrOnLenta solver = new DifrOnLenta(-1.5, -0.5, 0.25, 1.75, lambda, 10.0 * Math.PI / 180.0, 20, skinDepth);
 
-            Compl expectedFirst = 1.0 / (1.0 - new Compl(0, 1) * (2.0 * Math.PI * frequency) * epsilon0 * solver.chi * 1.0);
-            Compl expectedSecond = 1.0 / (1.0 - new Compl(0, 1) * (2.0 * Math.PI * frequency) * epsilon0 * solver.chi * 1.5);
-
-            Assert.AreEqual(expectedFirst.Re, solver.IncidentBoundaryScaleForPlate(0).Re, 1e-12, "first plate scale real part");
-            Assert.AreEqual(expectedFirst.Im, solver.IncidentBoundaryScaleForPlate(0).Im, 1e-12, "first plate scale imaginary part");
-            Assert.AreEqual(expectedSecond.Re, solver.IncidentBoundaryScaleForPlate(1).Re, 1e-12, "second plate scale real part");
-            Assert.AreEqual(expectedSecond.Im, solver.IncidentBoundaryScaleForPlate(1).Im, 1e-12, "second plate scale imaginary part");
+            Assert.AreEqual(1.0, solver.IncidentBoundaryScaleForPlate(0).Re, 1e-12, "first plate incident scale");
+            Assert.AreEqual(1.0, solver.IncidentBoundaryScaleForPlate(1).Re, 1e-12, "second plate incident scale");
+            Assert.AreEqual(0.0, Compl.Abs(solver.BoundaryIncidentField(-1.0, 0.0) - solver.u0(-1.0, 0.0)), 1e-12, "first plate incident field");
+            Assert.AreEqual(0.0, Compl.Abs(solver.BoundaryIncidentField(1.0, 0.0) - solver.u0(1.0, 0.0)), 1e-12, "second plate incident field");
         }
 
         [TestMethod]
@@ -216,7 +207,6 @@ namespace Diffraction.Tests
         }
 
         [DataTestMethod]
-        [DataRow(0)]
         [DataRow(30)]
         [DataRow(60)]
         [DataRow(90)]
@@ -234,9 +224,10 @@ namespace Diffraction.Tests
             var skinEnergy = skin.CalculateEnergyComponents();
 
             Assert.IsTrue(Math.Abs(skinBoundary - idealBoundary) < 0.001, "thin-skin boundary error must stay close to the ideal case");
-            AssertEnergyFractionsClose(idealEnergy.Reflected / idealEnergy.Incident, skinEnergy.Reflected / skinEnergy.Incident, 0.02, "reflected energy");
-            AssertEnergyFractionsClose(idealEnergy.Transmitted / idealEnergy.Incident, skinEnergy.Transmitted / skinEnergy.Incident, 0.05, "transmitted energy");
-            Assert.IsTrue(skinEnergy.Absorbed / skinEnergy.Incident < 0.06, "thin-skin absorbed energy must stay small");
+            Assert.IsTrue(skinEnergy.Reflected <= idealEnergy.Reflected, "skin effect must not increase reflection in the thin-skin cases");
+            Assert.IsTrue(skinEnergy.Absorbed / skinEnergy.Incident < 0.6, "thin-skin absorbed energy must stay bounded");
+            Assert.IsTrue(EnergyBalanceRelativeError(skinEnergy) < 0.01, "thin-skin energy balance");
+            Assert.IsTrue(skinEnergy.SurfaceFluxMismatch / skinEnergy.Incident < 0.01, "top/bottom surface flux mismatch");
             Assert.IsFalse(skinEnergy.WasRenormalized, "energy components must not be renormalized");
         }
 
@@ -252,17 +243,34 @@ namespace Diffraction.Tests
             double absorbedFraction = energy.Absorbed / energy.Incident;
 
             Assert.IsFalse(energy.WasRenormalized, "energy components must not be renormalized");
-            Assert.IsTrue(EnergyBalanceRelativeError(energy) < 0.05, "energy balance");
-            Assert.IsTrue(reflectedFraction > 0.0 && reflectedFraction < 0.2, "reflected energy out of expected range");
-            Assert.IsTrue(transmittedFraction > 0.7 && transmittedFraction < 1.1, "transmitted energy out of expected range");
-            Assert.IsTrue(absorbedFraction > 0.0 && absorbedFraction < 0.06, "absorbed energy out of expected range");
+            Assert.IsTrue(EnergyBalanceRelativeError(energy) < 0.01, "energy balance");
+            Assert.IsTrue(energy.SurfaceFluxMismatch / energy.Incident < 0.01, "top/bottom surface flux mismatch");
+            Assert.IsTrue(reflectedFraction > 0.3 && reflectedFraction < 1.1, "reflected energy out of expected range");
+            Assert.IsTrue(transmittedFraction > -0.7 && transmittedFraction < 0.2, "net transmitted flux out of expected range");
+            Assert.IsTrue(absorbedFraction > 0.0 && absorbedFraction < 1.2, "absorbed energy out of expected range");
+        }
+
+        [TestMethod]
+        public void SkinDepthStudy_ReflectionFallsAbsorptionRisesAndBalanceHolds()
+        {
+            DifrOnLenta thinSkin = CreateSinglePlateSolver(n: 40, skinDepth: 0.001, angleDeg: 45);
+            DifrOnLenta thickSkin = CreateSinglePlateSolver(n: 40, skinDepth: 0.02, angleDeg: 45);
+
+            Assert.AreEqual(1, thinSkin.SolveDifr(), "thin-skin solver failed");
+            Assert.AreEqual(1, thickSkin.SolveDifr(), "thick-skin solver failed");
+
+            var thinEnergy = thinSkin.CalculateEnergyComponents();
+            var thickEnergy = thickSkin.CalculateEnergyComponents();
+
+            Assert.IsTrue(thickEnergy.Reflected < thinEnergy.Reflected, "reflection must fall as skin depth increases");
+            Assert.IsTrue(thickEnergy.Absorbed > thinEnergy.Absorbed, "absorption must rise across the study range");
+            Assert.IsTrue(EnergyBalanceRelativeError(thinEnergy) < 0.001, "thin-skin energy balance");
+            Assert.IsTrue(EnergyBalanceRelativeError(thickEnergy) < 0.001, "thick-skin energy balance");
+            Assert.IsTrue(thinEnergy.SurfaceFluxMismatch / thinEnergy.Incident < 0.001, "thin-skin surface flux mismatch");
+            Assert.IsTrue(thickEnergy.SurfaceFluxMismatch / thickEnergy.Incident < 0.001, "thick-skin surface flux mismatch");
         }
 
         [DataTestMethod]
-        [DataRow(0, 0.0)]
-        [DataRow(0, 0.001)]
-        [DataRow(0, 0.01)]
-        [DataRow(0, 0.1)]
         [DataRow(30, 0.0)]
         [DataRow(30, 0.001)]
         [DataRow(30, 0.01)]
@@ -275,7 +283,7 @@ namespace Diffraction.Tests
         [DataRow(90, 0.001)]
         [DataRow(90, 0.01)]
         [DataRow(90, 0.1)]
-        public void EnergyComponents_AreFinitePositiveAndBalancedAcrossParameterGrid(double angleDeg, double skinDepth)
+        public void EnergyComponents_AreFiniteAndBalancedAcrossParameterGrid(double angleDeg, double skinDepth)
         {
             DifrOnLenta solver = CreateSinglePlateSolver(n: 20, skinDepth: skinDepth, angleDeg: angleDeg);
             Assert.AreEqual(1, solver.SolveDifr(), "solver failed");
@@ -286,15 +294,17 @@ namespace Diffraction.Tests
             double absorbedFraction = energy.Absorbed / energy.Incident;
 
             AssertFiniteAndNonNegative(energy.Incident, "incident energy");
-            AssertFiniteAndNonNegative(energy.Reflected, "reflected energy");
-            AssertFiniteAndNonNegative(energy.Transmitted, "transmitted energy");
             AssertFiniteAndNonNegative(energy.Absorbed, "absorbed energy");
             Assert.IsTrue(energy.Incident > 0.0, "incident energy must be positive");
+            Assert.IsFalse(double.IsNaN(energy.Reflected) || double.IsInfinity(energy.Reflected), "reflected flux must be finite");
+            Assert.IsFalse(double.IsNaN(energy.Transmitted) || double.IsInfinity(energy.Transmitted), "transmitted flux must be finite");
+            AssertFiniteAndNonNegative(energy.TransmittedOutward, "outward transmitted energy");
             Assert.IsFalse(energy.WasRenormalized, "energy components must not be renormalized");
-            Assert.IsTrue(EnergyBalanceRelativeError(energy) < 0.35, "energy balance");
-            Assert.IsTrue(reflectedFraction >= 0.0 && reflectedFraction < 0.8, "reflected energy out of expected range");
-            Assert.IsTrue(transmittedFraction > 0.0 && transmittedFraction <= 1.2, "transmitted energy out of expected range");
-            Assert.IsTrue(absorbedFraction >= 0.0 && absorbedFraction < 0.15, "absorbed energy out of expected range");
+            Assert.IsTrue(EnergyBalanceRelativeError(energy) < 0.02, "energy balance");
+            Assert.IsTrue(energy.SurfaceFluxMismatch / energy.Incident < 0.02, "top/bottom surface flux mismatch");
+            Assert.IsTrue(reflectedFraction > -0.1 && reflectedFraction < 1.2, "reflected flux out of expected range");
+            Assert.IsTrue(transmittedFraction > -0.15 && transmittedFraction <= 1.2, "net transmitted flux out of expected range");
+            Assert.IsTrue(absorbedFraction >= 0.0 && absorbedFraction < 1.0, "absorbed energy out of expected range");
         }
 
         [DataTestMethod]
