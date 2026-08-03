@@ -188,14 +188,32 @@ namespace
         return 2.0 / PI * (j1_series(x) * std::log(x / 2.0) + y1_regular(x));
     }
 
+    ComplexValue hankel2_asymptotic(int order, double x)
+    {
+        double mu = 4.0 * order * order;
+        double correction1 = (mu - 1.0) / (8.0 * x);
+        double correction2 = (mu - 1.0) * (mu - 9.0) / (128.0 * x * x);
+        double phase = x - order * PI / 2.0 - PI / 4.0;
+        double amplitude = std::sqrt(2.0 / (PI * x));
+        double principal = 1.0 - correction2;
+        return ComplexValue(
+            amplitude * (principal * std::cos(phase) - correction1 * std::sin(phase)),
+            amplitude * (-correction1 * std::cos(phase) - principal * std::sin(phase)));
+    }
+
     ComplexValue h0_2(double x)
     {
-        return ComplexValue(j0_series(x), -n0_func(x));
+        return x >= 8.0 ? hankel2_asymptotic(0, x) : ComplexValue(j0_series(x), -n0_func(x));
     }
 
     ComplexValue r_h0(double z)
     {
         if (z < 1e-12) return ComplexValue(1.0, -2.0 * GAMMA_E / PI);
+        if (z >= 8.0)
+        {
+            ComplexValue h0 = h0_2(z);
+            return ComplexValue(h0.re, h0.im + 2.0 / PI * std::log(z / 2.0));
+        }
 
         double j0 = j0_series(z);
         double lnz2 = std::log(z / 2.0);
@@ -352,7 +370,7 @@ namespace
         std::vector<double> values(params.plate_count * m_quad);
         for (int p = 0; p < params.plate_count; ++p)
         {
-            double weight = PI / m_quad * half_length(params, p);
+            double weight = PI / m_quad;
             for (int m = 0; m < m_quad; ++m)
                 values[p * m_quad + m] = weight;
         }
@@ -416,7 +434,7 @@ namespace
                         double ln_const = std::log(k_wave * target_half_length / 2.0);
                         double i_ortho = (j == 0) ? PI : 0.0;
                         double i_log = (j == 0) ? (-PI * std::log(2.0)) : (-(PI / static_cast<double>(j)) * cheb(j, tau_k));
-                        ComplexValue s_log = ci * ((-2.0 / PI) * target_half_length * (ln_const * i_ortho + i_log));
+                        ComplexValue s_log = ci * ((-2.0 / PI) * (ln_const * i_ortho + i_log));
                         result = (sum_reg + s_log) * ComplexValue(0.0, 0.25);
 
                         if (boundary_chi.re != 0.0 || boundary_chi.im != 0.0)

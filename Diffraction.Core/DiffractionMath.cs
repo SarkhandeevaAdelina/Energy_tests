@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -246,22 +247,47 @@ namespace Diffraction.Core
         public static double N1(double x)
         {
             if (Math.Abs(x) < 1e-10) return double.NegativeInfinity;
-            return 2.0 / Math.PI * (J1(x) * Math.Log(x / 2.0) + _Y1(x));
+            if (x < 1e-5) return -2.0 / (Math.PI * x);
+            double step = Math.Min(1e-4, x * 1e-5);
+            return -(N0(x + step) - N0(x - step)) / (2.0 * step);
         }
 
-        public static Compl H0_1(double x) => N0(x) * ci + J0(x);
-        public static Compl H0_2(double x) => J0(x) - N0(x) * ci;
+        private static Compl Hankel2Asymptotic(int order, double x)
+        {
+            double mu = 4.0 * order * order;
+            double correction1 = (mu - 1.0) / (8.0 * x);
+            double correction2 = (mu - 1.0) * (mu - 9.0) / (128.0 * x * x);
+            double phase = x - order * Math.PI / 2.0 - Math.PI / 4.0;
+            double amplitude = Math.Sqrt(2.0 / (Math.PI * x));
+            Compl carrier = new Compl(Math.Cos(phase), -Math.Sin(phase));
+            return amplitude * carrier * new Compl(1.0 - correction2, -correction1);
+        }
+
+        public static Compl H0_1(double x)
+        {
+            Compl h2 = H0_2(x);
+            return new Compl(h2.Re, -h2.Im);
+        }
+
+        public static Compl H0_2(double x)
+        {
+            return x >= 8.0 ? Hankel2Asymptotic(0, x) : J0(x) - N0(x) * ci;
+        }
 
         public static Compl R_H0(double z)
         {
             const double gamma = 0.5772156649015329;
             if (z < 1e-12) return new Compl(1.0, -2.0 * gamma / Math.PI);
+            if (z >= 8.0) return H0_2(z) + ci * (2.0 / Math.PI) * Math.Log(z / 2.0);
             double j0 = J0(z), lnz2 = Math.Log(z / 2.0), y0reg = _Y0(z);
             double re = j0, im = (2.0 / Math.PI) * lnz2 * (1.0 - j0) - (2.0 / Math.PI) * y0reg;
             return new Compl(re, im);
         }
 
-        public static Compl H1_2(double x) => J1(x) - N1(x) * ci;
+        public static Compl H1_2(double x)
+        {
+            return x >= 8.0 ? Hankel2Asymptotic(1, x) : J1(x) - N1(x) * ci;
+        }
 
         // ===== Методы для расчёта числа обусловленности =====
         public static CMatr Inverse(CMatr A)
@@ -524,7 +550,7 @@ namespace Diffraction.Core
                     double I_ortho = (j == 0) ? Math.PI : 0.0;
                     double I_log = (j == 0) ? (-Math.PI * Math.Log(2.0)) : (-(Math.PI / j) * Cheb(j, xi));
                     double S = ln_const * I_ortho + I_log;
-                    sum_log += y[CoeffIndex(targetPlate, j)] * (-2.0 / Math.PI) * halfL * S;
+                    sum_log += y[CoeffIndex(targetPlate, j)] * (-2.0 / Math.PI) * S;
                 }
 
                 Compl sum_cross = new Compl(0, 0);
@@ -589,7 +615,7 @@ namespace Diffraction.Core
                     {
                         tau_q[p][m] = Math.Cos((2.0 * m + 1.0) / (2.0 * M_quad) * Math.PI);
                         t_q[p][m] = TauToX(p, tau_q[p][m]);
-                        w_q[p][m] = Math.PI / M_quad * halfL;
+                        w_q[p][m] = Math.PI / M_quad;
                     }
 
                     tau_c[p] = new double[N];
@@ -716,7 +742,7 @@ namespace Diffraction.Core
                                     double ln_const = Math.Log(k_wave * targetHalfL / 2.0);
                                     double I_ortho = (j == 0) ? Math.PI : 0.0;
                                     double I_log = (j == 0) ? (-Math.PI * Math.Log(2.0)) : (-(Math.PI / j) * Cheb(j, tau_k));
-                                    Compl S_log = ci * (-2.0 / Math.PI) * targetHalfL * (ln_const * I_ortho + I_log);
+                                    Compl S_log = ci * (-2.0 / Math.PI) * (ln_const * I_ortho + I_log);
                                     A_mat[row][col] = ci / 4.0 * (sum_reg + S_log);
 
                                     if (skinDepth > 0)
@@ -825,12 +851,12 @@ namespace Diffraction.Core
 
             public double CalculateIncidentEnergy()
             {
-                return CalculatePlateSurfaceFlux().Incident;
+                return CalculateControlContourFlux().Incident;
             }
 
             public double CalculateReflectedEnergy()
             {
-                return CalculatePlateSurfaceFlux().Reflected;
+                return CalculateControlContourFlux().Reflected;
             }
            
             public class EnergyComponents
@@ -838,20 +864,24 @@ namespace Diffraction.Core
                 public double Incident, Reflected, Transmitted, Absorbed;
                 public double TransmittedOutward;
                 public double AbsorbedFromFlux, SurfaceFluxMismatch;
+                public double PlateIncident, ContourNetFlux;
                 public bool WasRenormalized;
             }
 
             public EnergyComponents CalculateEnergyComponents()
             {
-                PlateSurfaceFlux flux = CalculatePlateSurfaceFlux();
+                ControlContourFlux contour = CalculateControlContourFlux();
+                PlateSurfaceFlux surface = CalculatePlateSurfaceFlux();
                 EnergyComponents energy = new EnergyComponents();
-                energy.Incident = flux.Incident;
-                energy.Reflected = flux.Reflected;
-                energy.Transmitted = flux.Transmitted;
-                energy.TransmittedOutward = flux.TransmittedOutward;
-                energy.Absorbed = flux.Absorbed;
-                energy.AbsorbedFromFlux = flux.AbsorbedFromFlux;
-                energy.SurfaceFluxMismatch = Math.Abs(flux.Absorbed - flux.AbsorbedFromFlux);
+                energy.Incident = contour.Incident;
+                energy.Reflected = contour.Reflected;
+                energy.Transmitted = contour.Transmitted;
+                energy.TransmittedOutward = Math.Max(contour.Transmitted, 0.0);
+                energy.Absorbed = surface.Absorbed;
+                energy.AbsorbedFromFlux = -contour.NetOutward;
+                energy.SurfaceFluxMismatch = Math.Abs(surface.Absorbed + contour.NetOutward);
+                energy.PlateIncident = surface.Incident;
+                energy.ContourNetFlux = contour.NetOutward;
                 energy.WasRenormalized = false;
 
                 return energy;
@@ -859,7 +889,154 @@ namespace Diffraction.Core
 
             public double CalculateTransmittedEnergyIndependent()
             {
-                return CalculatePlateSurfaceFlux().Transmitted;
+                return CalculateControlContourFlux().Transmitted;
+            }
+
+            public double CalculatePlateIncidentEnergy()
+            {
+                return CalculatePlateSurfaceFlux().Incident;
+            }
+
+            private class ControlContourFlux
+            {
+                public double Incident;
+                public double Reflected;
+                public double Transmitted;
+                public double NetOutward;
+            }
+
+            private ControlContourFlux CalculateControlContourFlux()
+            {
+                double minX = alpha.Min();
+                double maxX = beta.Max();
+                double span = Math.Max(maxX - minX, lambda);
+                double margin = 2.0 * span;
+                double xMin = minX - margin;
+                double xMax = maxX + margin;
+                double zMin = -margin;
+                double zMax = margin;
+                double centerX = 0.5 * (minX + maxX);
+                int horizontalPoints = Math.Max(100, (int)Math.Ceiling((xMax - xMin) / lambda * 12.0));
+                int verticalPoints = Math.Max(100, (int)Math.Ceiling((zMax - zMin) / lambda * 12.0));
+                ControlContourFlux flux = new ControlContourFlux();
+
+                AccumulateHorizontalContourFlux(flux, xMin, xMax, zMax, 1.0, centerX, horizontalPoints);
+                AccumulateHorizontalContourFlux(flux, xMin, xMax, zMin, -1.0, centerX, horizontalPoints);
+                AccumulateVerticalContourFlux(flux, xMin, zMin, zMax, -1.0, centerX, verticalPoints);
+                AccumulateVerticalContourFlux(flux, xMax, zMin, zMax, 1.0, centerX, verticalPoints);
+                return flux;
+            }
+
+            private void AccumulateHorizontalContourFlux(
+                ControlContourFlux flux,
+                double xMin,
+                double xMax,
+                double z,
+                double normalZ,
+                double centerX,
+                int points)
+            {
+                double k = 2.0 * Math.PI / lambda;
+                double dx = (xMax - xMin) / points;
+                for (int point = 0; point < points; point++)
+                {
+                    double x = xMin + (point + 0.5) * dx;
+                    Compl incident = u0(x, z);
+                    Compl total, totalDerivativeX, totalDerivativeZ;
+                    CalculateFieldAndGradient(x, z, out total, out totalDerivativeX, out totalDerivativeZ);
+                    Compl incidentDerivative = normalZ * ci * k * Math.Sin(teta) * incident;
+                    Compl totalDerivative = normalZ * totalDerivativeZ;
+                    double propagationCoordinate = (x - centerX) * Math.Cos(teta) + z * Math.Sin(teta);
+                    AccumulateContourSample(flux, incident, total, incidentDerivative, totalDerivative, propagationCoordinate, dx);
+                }
+            }
+
+            private void AccumulateVerticalContourFlux(
+                ControlContourFlux flux,
+                double x,
+                double zMin,
+                double zMax,
+                double normalX,
+                double centerX,
+                int points)
+            {
+                double k = 2.0 * Math.PI / lambda;
+                double dz = (zMax - zMin) / points;
+                for (int point = 0; point < points; point++)
+                {
+                    double z = zMin + (point + 0.5) * dz;
+                    Compl incident = u0(x, z);
+                    Compl total, totalDerivativeX, totalDerivativeZ;
+                    CalculateFieldAndGradient(x, z, out total, out totalDerivativeX, out totalDerivativeZ);
+                    Compl incidentDerivative = normalX * ci * k * Math.Cos(teta) * incident;
+                    Compl totalDerivative = normalX * totalDerivativeX;
+                    double propagationCoordinate = (x - centerX) * Math.Cos(teta) + z * Math.Sin(teta);
+                    AccumulateContourSample(flux, incident, total, incidentDerivative, totalDerivative, propagationCoordinate, dz);
+                }
+            }
+
+            private void CalculateFieldAndGradient(
+                double x,
+                double z,
+                out Compl total,
+                out Compl derivativeX,
+                out Compl derivativeZ)
+            {
+                double k = 2.0 * Math.PI / lambda;
+                Compl scattered = new Compl(0, 0);
+                Compl scatteredDerivativeX = new Compl(0, 0);
+                Compl scatteredDerivativeZ = new Compl(0, 0);
+
+                for (int plateIndex = 0; plateIndex < PlateCount; plateIndex++)
+                {
+                    for (int quadIndex = 0; quadIndex < M_quad; quadIndex++)
+                    {
+                        double deltaX = x - t_q[plateIndex][quadIndex];
+                        double distance = Math.Sqrt(deltaX * deltaX + z * z);
+                        if (distance < 1e-14) distance = 1e-14;
+
+                        Compl weightedDensity = PhiAtQuadrature(plateIndex, quadIndex) * w_q[plateIndex][quadIndex];
+                        scattered += weightedDensity * H0_2(k * distance);
+                        Compl derivativeFactor = weightedDensity * H1_2(k * distance) * (-k / distance);
+                        scatteredDerivativeX += derivativeFactor * deltaX;
+                        scatteredDerivativeZ += derivativeFactor * z;
+                    }
+                }
+
+                Compl incident = u0(x, z);
+                Compl potentialFactor = ci / 4.0;
+                total = incident + potentialFactor * scattered;
+                derivativeX = ci * k * Math.Cos(teta) * incident + potentialFactor * scatteredDerivativeX;
+                derivativeZ = ci * k * Math.Sin(teta) * incident + potentialFactor * scatteredDerivativeZ;
+            }
+
+            private void AccumulateContourSample(
+                ControlContourFlux flux,
+                Compl incident,
+                Compl total,
+                Compl incidentDerivative,
+                Compl totalDerivative,
+                double propagationCoordinate,
+                double integrationStep)
+            {
+                const double fluxTolerance = 1e-12;
+                double incidentFlux = EnergyFlux(incident, incidentDerivative);
+                double totalFlux = EnergyFlux(total, totalDerivative);
+                flux.NetOutward += totalFlux * integrationStep;
+
+                if (incidentFlux < -fluxTolerance)
+                {
+                    flux.Incident += -incidentFlux * integrationStep;
+                    flux.Reflected += (totalFlux - incidentFlux) * integrationStep;
+                }
+                else if (incidentFlux > fluxTolerance || propagationCoordinate >= 0.0)
+                {
+                    flux.Transmitted += totalFlux * integrationStep;
+                }
+                else
+                {
+                    flux.Reflected += totalFlux * integrationStep;
+                }
             }
 
             private class PlateSurfaceFlux

@@ -53,6 +53,12 @@ namespace Diffraction
                     RunSkinDepthStudy();
                     return;
                 }
+
+                if (HasArg(args, "--plate-size-study"))
+                {
+                    RunPlateSizeStudy();
+                    return;
+                }
             }
            // RunPlateSizeStudy();
             //RunNvsEnergyError();
@@ -387,7 +393,7 @@ namespace Diffraction
             {
                 tau[m] = Math.Cos((2.0 * m + 1.0) / (2.0 * mQuad) * Math.PI);
                 x[m] = halfL * tau[m] + mid;
-                weights[m] = Math.PI / mQuad * halfL;
+                weights[m] = Math.PI / mQuad;
             }
 
             CMatr matrix = new CMatr(n);
@@ -453,7 +459,7 @@ namespace Diffraction
             double iLog = basisIndex == 0
                 ? -Math.PI * Math.Log(2.0)
                 : -(Math.PI / basisIndex) * Cheb(basisIndex, targetTau);
-            Compl sLog = ci * (-2.0 / Math.PI) * halfL * (lnConst * iOrtho + iLog);
+            Compl sLog = ci * (-2.0 / Math.PI) * (lnConst * iOrtho + iLog);
             Compl value = ci / 4.0 * (sumReg + sLog);
 
             double sqrtWeight = Math.Sqrt(Math.Max(1.0 - targetTau * targetTau, 1e-10));
@@ -1053,7 +1059,8 @@ namespace Diffraction
             string outputFilePath = "skin_energy_study.csv";
             using (var writer = new StreamWriter(outputFilePath))
             {
-                writer.WriteLine("skinDepth;BC_error;Helmholtz_error;CondNumber;E_inc;E_ref;E_ref_pct;E_tr_net;E_tr_net_pct;E_tr_out;E_tr_out_pct;E_abs;E_abs_pct;E_abs_flux;E_abs_flux_pct;Surface_flux_mismatch_pct;Sum_pct;Energy_imbalance_pct;Solve_success;Time_ms");
+                writer.NewLine = "\n";
+                writer.WriteLine("skinDepth;BC_error;Helmholtz_error;CondNumber;E_inc_contour;E_inc_plate;E_ref;E_ref_pct;E_tr;E_tr_pct;E_abs;E_abs_pct;E_abs_contour;E_abs_contour_pct;Contour_mismatch_pct;Sum_pct;Energy_imbalance_pct;Solve_success;Time_ms");
 
                 double theta = thetaDeg * Math.PI / 180.0;
 
@@ -1062,7 +1069,7 @@ namespace Diffraction
                     var sw = Stopwatch.StartNew();
                     bool success = false;
                     double bcError = double.NaN, helmholtzError = double.NaN, condNum = double.NaN;
-                    double eInc = 0, eRef = 0, eTr = 0, eTrOut = 0, eAbs = 0, eAbsFlux = 0, eRefPct = 0, eTrPct = 0, eTrOutPct = 0, eAbsPct = 0, eAbsFluxPct = 0, fluxMismatchPct = 0, sumPct = 0, imbalance = 0;
+                    double eInc = 0, eIncPlate = 0, eRef = 0, eTr = 0, eAbs = 0, eAbsFlux = 0, eRefPct = 0, eTrPct = 0, eAbsPct = 0, eAbsFluxPct = 0, fluxMismatchPct = 0, sumPct = 0, imbalance = 0;
                     long elapsedMs = 0;
 
                     try
@@ -1075,14 +1082,13 @@ namespace Diffraction
                             success = true;
                             var energy = solver.CalculateEnergyComponents();
                             eInc = energy.Incident;
+                            eIncPlate = energy.PlateIncident;
                             eRef = energy.Reflected;
                             eTr = energy.Transmitted;
-                            eTrOut = energy.TransmittedOutward;
                             eAbs = energy.Absorbed;
                             eAbsFlux = energy.AbsorbedFromFlux;
                             eRefPct = (eInc > 0) ? 100.0 * eRef / eInc : 0;
                             eTrPct = (eInc > 0) ? 100.0 * eTr / eInc : 0;
-                            eTrOutPct = (eInc > 0) ? 100.0 * eTrOut / eInc : 0;
                             eAbsPct = (eInc > 0) ? 100.0 * eAbs / eInc : 0;
                             eAbsFluxPct = (eInc > 0) ? 100.0 * eAbsFlux / eInc : 0;
                             fluxMismatchPct = (eInc > 0) ? 100.0 * energy.SurfaceFluxMismatch / eInc : 0;
@@ -1104,14 +1110,30 @@ namespace Diffraction
                     sw.Stop();
                     elapsedMs = sw.ElapsedMilliseconds;
 
-                    string line = $"{skinDepth:F8};{bcError:E6};{helmholtzError:E6};{condNum:E6};" +
-                                  $"{eInc:F8};{eRef:F8};{eRefPct:F4};{eTr:F8};{eTrPct:F4};{eTrOut:F8};{eTrOutPct:F4};{eAbs:F8};{eAbsPct:F4};" +
-                                  $"{eAbsFlux:F8};{eAbsFluxPct:F4};{fluxMismatchPct:F4};" +
-                                  $"{sumPct:F4};{imbalance:F4};{(success ? 1 : 0)};{elapsedMs}";
+                    string line = string.Join(";",
+                        skinDepth.ToString("F8", CultureInfo.InvariantCulture),
+                        bcError.ToString("E6", CultureInfo.InvariantCulture),
+                        helmholtzError.ToString("E6", CultureInfo.InvariantCulture),
+                        condNum.ToString("E6", CultureInfo.InvariantCulture),
+                        eInc.ToString("F8", CultureInfo.InvariantCulture),
+                        eIncPlate.ToString("F8", CultureInfo.InvariantCulture),
+                        eRef.ToString("F8", CultureInfo.InvariantCulture),
+                        eRefPct.ToString("F4", CultureInfo.InvariantCulture),
+                        eTr.ToString("F8", CultureInfo.InvariantCulture),
+                        eTrPct.ToString("F4", CultureInfo.InvariantCulture),
+                        eAbs.ToString("F8", CultureInfo.InvariantCulture),
+                        eAbsPct.ToString("F4", CultureInfo.InvariantCulture),
+                        eAbsFlux.ToString("F8", CultureInfo.InvariantCulture),
+                        eAbsFluxPct.ToString("F4", CultureInfo.InvariantCulture),
+                        fluxMismatchPct.ToString("F4", CultureInfo.InvariantCulture),
+                        sumPct.ToString("F4", CultureInfo.InvariantCulture),
+                        imbalance.ToString("F4", CultureInfo.InvariantCulture),
+                        success ? "1" : "0",
+                        elapsedMs.ToString(CultureInfo.InvariantCulture));
                     writer.WriteLine(line);
                     writer.Flush();
 
-                    Console.WriteLine($"skinDepth={skinDepth:F6}:  R={eRefPct:F2}%, Tnet={eTrPct:F2}%, Tout={eTrOutPct:F2}%, A={eAbsPct:F2}%, imbalance={imbalance:F2}%, surface mismatch={fluxMismatchPct:F3}%");
+                    Console.WriteLine($"skinDepth={skinDepth:F6}:  R={eRefPct:F2}%, T={eTrPct:F2}%, A={eAbsPct:F2}%, imbalance={imbalance:F2}%, contour mismatch={fluxMismatchPct:F3}%");
                 }
             }
 
@@ -1221,7 +1243,7 @@ namespace Diffraction
             using (var writer = new StreamWriter(outputFilePath))
             {
                 // Заголовок CSV – все интересующие величины
-                writer.WriteLine("a;b;N;BC_error_%;Helmholtz_error;E_inc;R_abs;R_%;T_abs;T_%;A_abs;A_%;Sum_%;Energy_imbalance_%;CondNumber;Time_ms;Success");
+                writer.WriteLine("a;b;N;BC_error_%;Helmholtz_error;E_inc_contour;E_inc_plate;R_abs;R_%;T_abs;T_%;A_abs;A_%;A_contour;Contour_mismatch_%;Sum_%;Energy_imbalance_%;CondNumber;Time_ms;Success");
 
                 foreach (var plate in plates)
                 {
@@ -1233,8 +1255,8 @@ namespace Diffraction
                     var sw = Stopwatch.StartNew();
                     bool success = false;
                     double bcError = double.NaN, helmholtzError = double.NaN, condNum = double.NaN;
-                    double eInc = 0, eRef = 0, eTr = 0, eAbs = 0;
-                    double refPct = 0, trPct = 0, absPct = 0, sumPct = 0, imbalance = 0;
+                    double eInc = 0, eIncPlate = 0, eRef = 0, eTr = 0, eAbs = 0, eAbsContour = 0;
+                    double refPct = 0, trPct = 0, absPct = 0, contourMismatchPct = 0, sumPct = 0, imbalance = 0;
                     long elapsedMs = 0;
 
                     try
@@ -1247,13 +1269,16 @@ namespace Diffraction
                             success = true;
                             var energy = solver.CalculateEnergyComponents();
                             eInc = energy.Incident;
+                            eIncPlate = energy.PlateIncident;
                             eRef = energy.Reflected;
                             eTr = energy.Transmitted;
                             eAbs = energy.Absorbed;
+                            eAbsContour = energy.AbsorbedFromFlux;
 
                             refPct = (eInc > 0) ? 100.0 * eRef / eInc : 0;
                             trPct = (eInc > 0) ? 100.0 * eTr / eInc : 0;
                             absPct = (eInc > 0) ? 100.0 * eAbs / eInc : 0;
+                            contourMismatchPct = (eInc > 0) ? 100.0 * energy.SurfaceFluxMismatch / eInc : 0;
                             double sum = eRef + eTr + eAbs;
                             sumPct = (eInc > 0) ? 100.0 * sum / eInc : 0;
                             imbalance = (eInc > 0) ? 100.0 * Math.Abs(eInc - sum) / eInc : 0;
@@ -1280,12 +1305,15 @@ namespace Diffraction
                         F(bcError),
                         F(helmholtzError),
                         F(eInc),
+                        F(eIncPlate),
                         F(eRef),
                         F(refPct),
                         F(eTr),
                         F(trPct),
                         F(eAbs),
                         F(absPct),
+                        F(eAbsContour),
+                        F(contourMismatchPct),
                         F(sumPct),
                         F(imbalance),
                         F(condNum),
@@ -1296,7 +1324,7 @@ namespace Diffraction
                     writer.Flush();
 
                     // Вывод в консоль
-                    Console.WriteLine($"  a={a:F2}, b={b:F2}: R={refPct:F2}%, T={trPct:F2}%, A={absPct:F2}%, дисбаланс={imbalance:F2}%");
+                    Console.WriteLine($"  a={a:F2}, b={b:F2}: R={refPct:F2}%, T={trPct:F2}%, A={absPct:F2}%, дисбаланс={imbalance:F2}%, контур={contourMismatchPct:F3}%");
                     Console.WriteLine($"  BC ошибка = {bcError:F4}%, Гельмгольц = {helmholtzError:E4}, Cond = {condNum:E2}, время = {elapsedMs} мс");
                 }
             }

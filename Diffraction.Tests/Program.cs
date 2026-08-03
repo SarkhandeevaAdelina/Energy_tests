@@ -22,6 +22,22 @@ namespace Diffraction.Tests
             Assert.AreEqual(5.0, Compl.Abs(new Compl(3, 4)), 1e-12, "absolute value");
         }
 
+        [DataTestMethod]
+        [DataRow(1.0)]
+        [DataRow(5.0)]
+        [DataRow(10.0)]
+        [DataRow(20.0)]
+        public void HankelDerivative_MatchesMinusFirstOrderFunction(double argument)
+        {
+            const double step = 1e-5;
+            Compl plus = Diffraction.Core.DiffractionMath.H0_2(argument + step);
+            Compl minus = Diffraction.Core.DiffractionMath.H0_2(argument - step);
+            Compl derivative = (plus - minus) / (2.0 * step);
+            Compl expected = -1.0 * Diffraction.Core.DiffractionMath.H1_2(argument);
+
+            Assert.IsTrue(Compl.Abs(derivative - expected) < 2e-4, "Hankel derivative identity");
+        }
+
         [TestMethod]
         public void Solver_RejectsOverlappingPlates()
         {
@@ -227,7 +243,7 @@ namespace Diffraction.Tests
             Assert.IsTrue(skinEnergy.Reflected <= idealEnergy.Reflected, "skin effect must not increase reflection in the thin-skin cases");
             Assert.IsTrue(skinEnergy.Absorbed / skinEnergy.Incident < 0.6, "thin-skin absorbed energy must stay bounded");
             Assert.IsTrue(EnergyBalanceRelativeError(skinEnergy) < 0.01, "thin-skin energy balance");
-            Assert.IsTrue(skinEnergy.SurfaceFluxMismatch / skinEnergy.Incident < 0.01, "top/bottom surface flux mismatch");
+            Assert.IsTrue(skinEnergy.SurfaceFluxMismatch / skinEnergy.Incident < 0.01, "closed-contour flux mismatch");
             Assert.IsFalse(skinEnergy.WasRenormalized, "energy components must not be renormalized");
         }
 
@@ -244,10 +260,10 @@ namespace Diffraction.Tests
 
             Assert.IsFalse(energy.WasRenormalized, "energy components must not be renormalized");
             Assert.IsTrue(EnergyBalanceRelativeError(energy) < 0.01, "energy balance");
-            Assert.IsTrue(energy.SurfaceFluxMismatch / energy.Incident < 0.01, "top/bottom surface flux mismatch");
-            Assert.IsTrue(reflectedFraction > 0.3 && reflectedFraction < 1.1, "reflected energy out of expected range");
-            Assert.IsTrue(transmittedFraction > -0.7 && transmittedFraction < 0.2, "net transmitted flux out of expected range");
-            Assert.IsTrue(absorbedFraction > 0.0 && absorbedFraction < 1.2, "absorbed energy out of expected range");
+            Assert.IsTrue(energy.SurfaceFluxMismatch / energy.Incident < 0.01, "closed-contour flux mismatch");
+            Assert.IsTrue(reflectedFraction >= 0.0 && reflectedFraction < 1.1, "reflected energy out of expected range");
+            Assert.IsTrue(transmittedFraction >= 0.0 && transmittedFraction < 1.1, "transmitted energy out of expected range");
+            Assert.IsTrue(absorbedFraction > 0.0 && absorbedFraction < 1.0, "absorbed energy out of expected range");
         }
 
         [TestMethod]
@@ -266,8 +282,8 @@ namespace Diffraction.Tests
             Assert.IsTrue(thickEnergy.Absorbed > thinEnergy.Absorbed, "absorption must rise across the study range");
             Assert.IsTrue(EnergyBalanceRelativeError(thinEnergy) < 0.001, "thin-skin energy balance");
             Assert.IsTrue(EnergyBalanceRelativeError(thickEnergy) < 0.001, "thick-skin energy balance");
-            Assert.IsTrue(thinEnergy.SurfaceFluxMismatch / thinEnergy.Incident < 0.001, "thin-skin surface flux mismatch");
-            Assert.IsTrue(thickEnergy.SurfaceFluxMismatch / thickEnergy.Incident < 0.001, "thick-skin surface flux mismatch");
+            Assert.IsTrue(thinEnergy.SurfaceFluxMismatch / thinEnergy.Incident < 0.001, "thin-skin contour flux mismatch");
+            Assert.IsTrue(thickEnergy.SurfaceFluxMismatch / thickEnergy.Incident < 0.001, "thick-skin contour flux mismatch");
         }
 
         [DataTestMethod]
@@ -296,15 +312,34 @@ namespace Diffraction.Tests
             AssertFiniteAndNonNegative(energy.Incident, "incident energy");
             AssertFiniteAndNonNegative(energy.Absorbed, "absorbed energy");
             Assert.IsTrue(energy.Incident > 0.0, "incident energy must be positive");
-            Assert.IsFalse(double.IsNaN(energy.Reflected) || double.IsInfinity(energy.Reflected), "reflected flux must be finite");
-            Assert.IsFalse(double.IsNaN(energy.Transmitted) || double.IsInfinity(energy.Transmitted), "transmitted flux must be finite");
+            AssertFiniteAndNonNegative(energy.Reflected, "reflected energy");
+            AssertFiniteAndNonNegative(energy.Transmitted, "transmitted energy");
             AssertFiniteAndNonNegative(energy.TransmittedOutward, "outward transmitted energy");
             Assert.IsFalse(energy.WasRenormalized, "energy components must not be renormalized");
             Assert.IsTrue(EnergyBalanceRelativeError(energy) < 0.02, "energy balance");
-            Assert.IsTrue(energy.SurfaceFluxMismatch / energy.Incident < 0.02, "top/bottom surface flux mismatch");
-            Assert.IsTrue(reflectedFraction > -0.1 && reflectedFraction < 1.2, "reflected flux out of expected range");
-            Assert.IsTrue(transmittedFraction > -0.15 && transmittedFraction <= 1.2, "net transmitted flux out of expected range");
+            Assert.IsTrue(energy.SurfaceFluxMismatch / energy.Incident < 0.02, "closed-contour flux mismatch");
+            Assert.IsTrue(reflectedFraction >= 0.0 && reflectedFraction < 1.2, "reflected flux out of expected range");
+            Assert.IsTrue(transmittedFraction >= 0.0 && transmittedFraction <= 1.2, "transmitted flux out of expected range");
             Assert.IsTrue(absorbedFraction >= 0.0 && absorbedFraction < 1.0, "absorbed energy out of expected range");
+        }
+
+        [DataTestMethod]
+        [DataRow(-1.0, -0.5)]
+        [DataRow(-1.0, 0.0)]
+        [DataRow(-1.0, 1.0)]
+        [DataRow(-2.0, 2.0)]
+        public void PlateSizeStudy_EnergiesRemainPhysicalAndBalanced(double alpha, double beta)
+        {
+            DifrOnLenta solver = new DifrOnLenta(alpha, beta, 1.0, 45.0 * Math.PI / 180.0, 30, 0.001);
+            Assert.AreEqual(1, solver.SolveDifr(), "solver failed");
+
+            var energy = solver.CalculateEnergyComponents();
+            AssertFiniteAndNonNegative(energy.Incident, "incident energy");
+            AssertFiniteAndNonNegative(energy.Reflected, "reflected energy");
+            AssertFiniteAndNonNegative(energy.Transmitted, "transmitted energy");
+            AssertFiniteAndNonNegative(energy.Absorbed, "absorbed energy");
+            Assert.IsTrue(EnergyBalanceRelativeError(energy) < 0.01, "plate-size energy balance");
+            Assert.IsTrue(energy.SurfaceFluxMismatch / energy.Incident < 0.01, "plate-size contour mismatch");
         }
 
         [DataTestMethod]
